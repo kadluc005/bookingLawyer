@@ -19,16 +19,36 @@
       <h2>100 € par an</h2>
       <p>Choisissez un mode de paiement pour recevoir votre facture pro forma. Cette confirmation simule le paiement et aucun montant ne sera prélevé.</p>
       <form (ngSubmit)="save()">
-        <label>Mode de paiement
-          <select name="method" [(ngModel)]="method" required>
-            <option value="">Choisir un mode de paiement</option>
-            @for (option of methods; track option[0]) {
-              <option [value]="option[0]">{{ option[1] }}</option>
+        <fieldset class="payment-methods">
+          <legend>Mode de paiement</legend>
+          <div class="payment-options">
+            @for (option of methods; track option.value) {
+              <label class="payment-option" [class.is-selected]="method === option.value">
+                <input type="radio" name="method" [value]="option.value" [(ngModel)]="method" [disabled]="busy" required />
+                <span class="payment-check" aria-hidden="true"></span>
+                <span class="payment-logo" aria-hidden="true">
+                  @switch (option.value) {
+                    @case ('bank_transfer') {
+                      <svg viewBox="0 0 48 48" fill="none"><path d="M5 18 24 8l19 10v3H5v-3ZM9 39h30M6 43h36M12 22v15m8-15v15m8-15v15m8-15v15" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    }
+                    @case ('paypal') {
+                      <img src="/paypal-mark.svg" alt="" />
+                    }
+                    @case ('cryptocurrency') {
+                      <svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="18" stroke="currentColor" stroke-width="2.5"/><circle cx="24" cy="24" r="10" stroke="currentColor" stroke-width="2.5"/><path d="M21 20h6M21 24h6M21 28h6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+                    }
+                  }
+                </span>
+                <span class="payment-name">{{ option.label }}</span>
+              </label>
             }
-          </select>
-        </label>
+          </div>
+        </fieldset>
         <button type="submit" [disabled]="!method || busy">{{ busy ? 'Confirmation…' : 'Confirmer mon choix' }}</button>
       </form>
+      <button type="button" (click)="payWithStripe()" [disabled]="busy">
+        Payer par carte avec Stripe
+      </button>
     }
   </section>
 }

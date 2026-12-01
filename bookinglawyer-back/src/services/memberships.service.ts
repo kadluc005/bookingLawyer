@@ -224,4 +224,81 @@ export class MembershipsService {
 
     return updatedPayment;
   }
+
+  async recordStripeInvoice(input: {
+  lawyerUserId: string;
+  invoiceId: string;
+  amount: string;
+  startsAt: Date;
+  endsAt: Date;
+}) {
+  await this.db.transaction(async (tx) => {
+    // Le verrou évite de traiter deux factures du même avocat en parallèle.
+    const [lawyer] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, input.lawyerUserId), eq(users.role, 'lawyer')))
+      .for('update');
+
+    if (!lawyer) {
+      throw new NotFoundException('Compte avocat introuvable.');
+    }
+
+    const [recorded] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(and(
+        eq(payments.provider, 'stripe'),
+        eq(payments.providerReference, input.invoiceId),
+      ))
+      .limit(1);
+
+    if (recorded) return;
+
+    const [existing] = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .innerJoin(payments, eq(payments.membershipId, memberships.id))
+      .where(and(
+        eq(memberships.lawyerUserId, lawyer.id),
+        eq(payments.provider, 'stripe'),
+      ))
+      .orderBy(desc(memberships.createdAt))
+      .limit(1);
+
+    let membershipId = existing?.id;
+
+    if (membershipId) {
+      await tx.update(memberships)
+        .set({
+          status: 'active',
+          endsAt: sql`greatest(${memberships.endsAt}, ${input.endsAt.toISOString()}::timestamptz)`,
+          updatedAt: new Date(),
+        })
+        .where(eq(memberships.id, membershipId));
+    } else {
+      const [created] = await tx.insert(memberships).values({
+        lawyerUserId: lawyer.id,
+        status: 'active',
+        amount: '100.00',
+        currency: 'EUR',
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+      }).returning({ id: memberships.id });
+
+      membershipId = created.id;
+    }
+
+    await tx.insert(payments).values({
+      membershipId,
+      method: 'bank_transfer',
+      status: 'succeeded',
+      amount: input.amount,
+      currency: 'EUR',
+      provider: 'stripe',
+      providerReference: input.invoiceId,
+      paidAt: new Date(),
+    });
+  });
+}
 }

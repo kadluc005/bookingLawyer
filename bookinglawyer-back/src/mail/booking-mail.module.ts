@@ -12,13 +12,15 @@ import { LawyerWorkflowMailService } from './lawyer-workflow-mail.service.js';
 
 @Module({
   imports: [
+    ConfigModule,
     MailModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         const url = config.get<string>('SMTP_URL')?.trim();
         const user = config.get<string>('SMTP_USER')?.trim();
-        const pass = config.get<string>('SMTP_PASSWORD');
+        const password = config.get<string>('SMTP_PASSWORD');
+        const pass = normalizeGmailAppPassword(url, password);
         const from = config.get<string>('MAIL_FROM')?.trim();
 
         if (!url && (user || pass)) {
@@ -54,3 +56,17 @@ import { LawyerWorkflowMailService } from './lawyer-workflow-mail.service.js';
   exports: [LawyerDossierMailService, LawyerWorkflowMailService],
 })
 export class BookingMailModule {}
+
+function normalizeGmailAppPassword(url?: string, password?: string) {
+  const gmail = /^smtps?:\/\/(?:[^/?#]*@)?smtp\.gmail\.com(?::\d+)?\/?$/i;
+  const groupedPassword = /^[a-z0-9]{4}(?:\s+[a-z0-9]{4}){3}$/i;
+  if (
+    url &&
+    password &&
+    gmail.test(url) &&
+    groupedPassword.test(password.trim())
+  ) {
+    return password.replace(/\s+/g, '');
+  }
+  return password;
+}

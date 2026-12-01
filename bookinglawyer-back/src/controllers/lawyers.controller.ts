@@ -22,6 +22,7 @@ import {
   UpdateLawyerProfileDto,
 } from './controllers.dto.js';
 import { RolePolicy } from '../authorization/role.policy.js';
+import Stripe from 'stripe';
 
 @Controller('lawyers')
 export class LawyerDirectoryController {
@@ -124,5 +125,31 @@ export class MembershipsController {
       lawyerUserId: user.id,
       method: body.method,
     });
+  }
+
+  @Post('checkout')
+  async startCheckout(@CurrentUser() user: AuthenticatedUser) {
+    
+    const secretKey = process.env.SECRET_KEY;
+    const priceId = process.env.STRIPE_PRICE_ID;
+    const frontendOrigin = process.env.FRONTEND_URL;
+
+    if(!secretKey || !priceId || !frontendOrigin){
+      throw new Error("Configuration Stripe manquante. Veuillez vérifier les variables d'environnement.");
+    }
+
+    const stripe = new Stripe(secretKey);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'subscription',
+      customer_email: user.email,
+      line_items: [{price: priceId, quantity: 1}],
+      subscription_data: {
+        metadata: { lawyerUserId: user.id },
+      },
+      success_url: `${frontendOrigin}/cotisation?checkout=success`,
+      cancel_url: `${frontendOrigin}/cotisation?checkout=cancelled`,
+    });
+
+    return { url: session.url };
   }
 }

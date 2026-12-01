@@ -9,6 +9,7 @@ import {
   LawyerProfileController,
   MembershipsController,
 } from './lawyers.controller.js';
+import { StripeWebhookController } from './stripe-webhook.controller.js';
 
 @Module({
   imports: [ServicesModule],
@@ -19,6 +20,7 @@ import {
     LawyerDirectoryController,
     LawyerProfileController,
     MembershipsController,
+    StripeWebhookController,
   ],
   providers: [RolePolicy],
 })

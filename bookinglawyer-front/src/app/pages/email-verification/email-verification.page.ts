@@ -42,7 +42,7 @@ export class EmailVerificationPage {
         method: "POST",
         body: { email: this.email },
       });
-      this.notice = "Si un compte avocat attend une activation, vérifiez votre boîte de réception. Attendez une minute entre deux demandes.";
+      this.notice = "Si votre compte est en attente d’activation, vérifiez votre boîte de réception. Si votre compte est déjà actif, connectez-vous avec votre mot de passe personnel.";
     } catch (error) {
       this.error = errorMessage(error);
     } finally {

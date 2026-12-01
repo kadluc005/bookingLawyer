@@ -40,6 +40,10 @@ try {
     } else {
       console.error(`Le serveur a refusé la vérification SMTP (code ${status}).`);
     }
+  } else if (!app) {
+    console.error(
+      'Le module mail n’a pas pu démarrer. Vérifiez SMTP_URL, SMTP_USER, SMTP_PASSWORD, MAIL_FROM et FRONTEND_URL.',
+    );
   } else {
     console.error('Connexion SMTP impossible. Vérifiez la configuration et l’accès réseau au relais.');
   }

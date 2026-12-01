@@ -9,13 +9,14 @@ import { SessionService } from "../../services/session.service";
 @Component({
   imports: [DatePipe, FormsModule, RouterLink],
   templateUrl: "./membership.page.html",
+  styleUrl: "./membership.page.css",
 })
 export class MembershipPage {
   private readonly session = inject(SessionService);
   readonly methods = [
-    ["bank_transfer", "Virement bancaire"],
-    ["paypal", "PayPal"],
-    ["cryptocurrency", "Cryptomonnaie"],
+    { value: "bank_transfer", label: "Virement bancaire" },
+    { value: "paypal", label: "PayPal" },
+    { value: "cryptocurrency", label: "Cryptomonnaie" },
   ];
   method = "";
   membership: Membership | null = null;
@@ -44,6 +45,7 @@ export class MembershipPage {
       this.loading = false;
     }
   }
+
 
   async save() {
     if (!this.method || this.busy || this.membership?.status === "active") return;
@@ -79,6 +81,27 @@ export class MembershipPage {
       } catch {
         this.error = message;
       }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async payWithStripe() {
+    if (!this.method || this.busy || this.membership?.status === "active") return;
+    this.busy = true;
+    this.error = "";
+    
+    try {
+      const { url } = await this.session.request<{ url: string | null }>("/memberships/checkout", "POST", {},);
+      
+      if(!url){
+        this.error = "Impossible d'ouvrir la page de paiement.";
+        return;
+      }
+
+      window.location.assign(url);
+    } catch (error) {
+      this.error = errorMessage(error);
     } finally {
       this.busy = false;
     }
