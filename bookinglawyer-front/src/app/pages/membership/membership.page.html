@@ -15,9 +15,21 @@
       @if (justActivated) { <p role="status">Votre inscription est enregistrée. Le paiement a été simulé et aucun montant n’a été prélevé.</p> }
       <p>Vous pouvez compléter votre dossier pour la validation administrative.</p>
       <a class="button" routerLink="/inscription/profil">Compléter mon dossier</a>
+    } @else if (membership?.status === 'pending_payment') {
+      @if (membership?.method === 'paypal') {
+        <h2>Paiement PayPal en attente</h2>
+        @if (membership?.provider === 'paypal-sandbox') { <p>Mode test PayPal Sandbox</p> }
+        <p role="status">Après validation sur PayPal, attendez la confirmation automatique. Si vous avez quitté PayPal avant de valider, vous pouvez reprendre ou annuler la commande.</p>
+        <button type="button" [disabled]="busy" (click)="method = 'paypal'; save()">Reprendre sur PayPal</button>
+        <button type="button" class="secondary" [disabled]="busy" (click)="cancelPayPal()">Annuler la commande</button>
+      } @else {
+      <h2>Paiement CoinPayments en attente</h2>
+      <p role="status">La page se met à jour automatiquement. Si vous avez déjà envoyé les fonds, attendez la confirmation sans payer une deuxième fois.</p>
+      <button type="button" [disabled]="busy" (click)="method = 'cryptocurrency'; save()">Retrouver ma facture</button>
+      }
     } @else {
       <h2>100 € par an</h2>
-      <p>Choisissez un mode de paiement pour recevoir votre facture pro forma. Cette confirmation simule le paiement et aucun montant ne sera prélevé.</p>
+      <p>PayPal et CoinPayments permettent de régler une année sans renouvellement automatique. Le virement bancaire est simulé.</p>
       <form (ngSubmit)="save()">
         <fieldset class="payment-methods">
           <legend>Mode de paiement</legend>
@@ -44,7 +56,7 @@
             }
           </div>
         </fieldset>
-        <button type="submit" [disabled]="!method || busy">{{ busy ? 'Confirmation…' : 'Confirmer mon choix' }}</button>
+        <button type="submit" [disabled]="!method || busy">{{ busy ? 'Confirmation…' : method === 'cryptocurrency' ? 'Payer avec CoinPayments' : method === 'paypal' ? 'Payer avec PayPal' : method ? 'Simuler le virement' : 'Continuer' }}</button>
       </form>
       <button type="button" (click)="payWithStripe()" [disabled]="busy">
         Payer par carte avec Stripe

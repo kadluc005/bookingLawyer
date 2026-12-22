@@ -283,6 +283,7 @@ export const payments = pgTable(
     amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
     currency: varchar('currency', { length: 3 }).notNull().default('EUR'),
     provider: varchar('provider', { length: 80 }),
+    checkoutUrl: text('checkout_url'),
     providerReference: varchar('provider_reference', { length: 255 }),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })

@@ -16,7 +16,7 @@ export class MembershipPage {
   readonly methods = [
     { value: "bank_transfer", label: "Virement bancaire" },
     { value: "paypal", label: "PayPal" },
-    { value: "cryptocurrency", label: "Cryptomonnaie" },
+    { value: "cryptocurrency", label: "Crypto via CoinPayments" },
   ];
   method = "";
   membership: Membership | null = null;
@@ -27,13 +27,23 @@ export class MembershipPage {
   adminWarning = "";
   justActivated = false;
   loadFailed = false;
+  private refresh?: ReturnType<typeof setInterval>;
+
+  ngOnDestroy() {
+    clearInterval(this.refresh);
+  }
 
   async ngOnInit() {
+    this.refresh = setInterval(() => {
+      if (this.membership?.status === "pending_payment" && !this.busy && !this.loading && !this.loadFailed) {
+        void this.load(true);
+      }
+    }, 15000);
     await this.load();
   }
 
-  async load() {
-    this.loading = true;
+  async load(background = false) {
+    this.loading = !background;
     this.loadFailed = false;
     this.error = "";
     try {
@@ -47,6 +57,19 @@ export class MembershipPage {
   }
 
 
+  async cancelPayPal() {
+    if (this.busy || !this.membership?.id) return;
+    this.busy = true;
+    try {
+      await this.session.request('/memberships/paypal/' + this.membership.id + '/cancel', 'POST', {});
+      await this.load();
+    } catch (error) {
+      this.error = errorMessage(error);
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async save() {
     if (!this.method || this.busy || this.membership?.status === "active") return;
     this.busy = true;
@@ -55,12 +78,17 @@ export class MembershipPage {
     this.adminWarning = "";
     try {
       const result = await this.session.request<{
+        url?: string;
         membership: Membership;
         proformaSent: boolean;
         confirmationSent: boolean;
         adminNotified: boolean;
       }>("/memberships", "POST", { method: this.method });
-      this.membership = result.membership;
+      this.membership = { ...result.membership, method: this.method };
+      if (result.url) {
+        window.location.assign(result.url);
+        return;
+      }
       this.justActivated = result.membership.status === "active";
       if (!result.proformaSent || !result.confirmationSent) {
         this.emailWarning = "La cotisation est active. Un e-mail relatif à cette cotisation n’a pas pu être envoyé.";

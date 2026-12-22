@@ -185,3 +185,17 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+## Cotisation annuelle avec CoinPayments
+
+Dans le répertoire du serveur, appliquer la migration avec `npm run db:migrate`.
+Configurer `COINPAYMENTS_CLIENT_ID` et `COINPAYMENTS_CLIENT_SECRET` pour une intégration de l’instance A autorisée à créer et lire les factures. Définir `FRONTEND_URL` sur l’origine publique de l’interface puis redémarrer le serveur.
+
+La cotisation de 100 EUR est ponctuelle. Toutes les 30 secondes, le serveur vérifie les factures en attente via l’API v2. Seul le statut `completed` avec références, montant et devise concordants active la cotisation. Une annulation dans le navigateur ne clôture pas la facture. Pour abandonner une facture encore ouverte, l’annuler dans le tableau de bord marchand.
+
+Avant mise en production, tester un paiement complet et une expiration avec le compte marchand. Désactiver le virement simulé qui permet encore l’activation sans encaissement.
+
+## PayPal
+
+Créer une application Sandbox sur https://developer.paypal.com/dashboard/applications/sandbox et renseigner `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` et `PAYPAL_ENV=sandbox` dans le fichier `.env` du serveur. Redémarrer NestJS. Utiliser un compte acheteur Sandbox distinct du marchand. Les tests Sandbox activent la cotisation dans la base locale. Garder cette base séparée de la production.
+
+Le serveur vérifie les commandes toutes les 30 secondes et capture uniquement celles approuvées pour le montant attendu. Le retour du navigateur ne valide aucun paiement. Une commande non approuvée peut être abandonnée depuis la page de cotisation. En production, utiliser une base distincte, une origine HTTPS, les identifiants Live et `PAYPAL_ENV=live`.

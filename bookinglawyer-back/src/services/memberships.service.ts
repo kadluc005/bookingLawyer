@@ -1,10 +1,13 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { checkPayPalOrder, createPayPalOrder, paypalProvider } from './paypal.js';
+import { createInvoice, checkInvoice } from './coinpayments.js';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { LawyerWorkflowMailService } from '../mail/lawyer-workflow-mail.service.js';
 import { AuditLogsService } from './audit-logs.service.js';
@@ -46,6 +49,51 @@ export class MembershipsService {
     private readonly workflowMail: LawyerWorkflowMailService,
   ) {}
 
+  private timer?: NodeJS.Timeout;
+  private checking = false;
+  private readonly logger = new Logger(MembershipsService.name);
+
+  onModuleInit() {
+    if (!process.env.COINPAYMENTS_CLIENT_ID && !process.env.PAYPAL_CLIENT_ID) return;
+    this.timer = setInterval(() => {
+      void this.reconcileInvoices().catch(() => this.logger.error('Payment reconciliation failed'));
+    }, 30000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  private async reconcileInvoices() {
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      const pending = await this.db.select({ payment: payments, email: users.email })
+        .from(payments)
+        .innerJoin(memberships, eq(memberships.id, payments.membershipId))
+        .innerJoin(users, eq(users.id, memberships.lawyerUserId))
+        .where(and(inArray(payments.provider, ['coinpayments', 'paypal', 'paypal-sandbox']), eq(payments.status, 'pending')));
+      for (const { payment, email } of pending) {
+        try {
+          const updated = payment.provider === 'coinpayments'
+            ? await this.recordPaymentStatus(payment.id,
+                await checkInvoice(payment.providerReference!, payment.membershipId, payment.amount))
+            : await this.recordPaymentStatus(payment.id, 'verify-paypal');
+          if (updated?.status === 'succeeded') {
+            const [membership] = await this.db.select().from(memberships)
+              .where(eq(memberships.id, payment.membershipId));
+            await this.notify(membership, updated, email);
+          }
+        } catch {
+          this.logger.warn('Payment verification or notification failed for ' + payment.id);
+        }
+      }
+    } finally {
+      this.checking = false;
+    }
+  }
+
   async findLatestForLawyer(lawyerUserId: string) {
     const [membership] = await this.db
       .select()
@@ -62,7 +110,23 @@ export class MembershipsService {
       return { ...membership, status: 'expired' as const };
     }
 
+    if (membership?.status === 'pending_payment') {
+      const [payment] = await this.db.select({ method: payments.method, provider: payments.provider })
+        .from(payments).where(and(eq(payments.membershipId, membership.id), eq(payments.status, 'pending')));
+      return { ...membership, ...payment };
+    }
     return membership ?? null;
+  }
+
+  async cancelPayPal(lawyerUserId: string, membershipId: string) {
+    const [payment] = await this.db.select({ id: payments.id }).from(payments)
+      .innerJoin(memberships, eq(memberships.id, payments.membershipId))
+      .where(and(eq(memberships.id, membershipId), eq(memberships.lawyerUserId, lawyerUserId),
+        eq(payments.method, 'paypal'), eq(payments.status, 'pending')));
+    if (!payment || !await this.recordPaymentStatus(payment.id, 'cancel-paypal')) {
+      throw new ConflictException('Annulation impossible. Actualisez la cotisation.');
+    }
+    return { cancelled: true };
   }
 
   async createAnnualMembership(input: NewAnnualMembership) {
@@ -94,19 +158,36 @@ export class MembershipsService {
         throw new ConflictException('An active membership already exists.');
       }
 
+      const provider = input.method === 'paypal' ? paypalProvider()
+        : input.method === 'cryptocurrency' ? 'coinpayments' : 'simulation';
+      const online = provider !== 'simulation';
+      const [pending] = await tx.select({ membership: memberships, provider: payments.provider, url: payments.checkoutUrl })
+        .from(memberships)
+        .innerJoin(payments, eq(payments.membershipId, memberships.id))
+        .where(and(eq(memberships.lawyerUserId, input.lawyerUserId),
+          inArray(payments.provider, ['coinpayments', 'paypal', 'paypal-sandbox']), eq(payments.status, 'pending')))
+        .for('update');
+      if (pending) {
+        if (provider === pending.provider && pending.url) return { membership: pending.membership, url: pending.url };
+        throw new ConflictException('Un paiement est en attente.');
+      }
+
       const [membership] = await tx
         .insert(memberships)
         .values({
           lawyerUserId: input.lawyerUserId,
           amount: ANNUAL_MEMBERSHIP_AMOUNT,
           currency: 'EUR',
-          status: 'active',
-          startsAt: now,
-          endsAt: sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC' + interval '1 year') AT TIME ZONE 'UTC'`,
+          status: online ? 'pending_payment' : 'active',
+          startsAt: online ? null : now,
+          endsAt: online ? null : sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC' + interval '1 year') AT TIME ZONE 'UTC'`,
           createdAt: now,
         })
         .returning();
 
+      const invoice = input.method === 'paypal'
+        ? await createPayPalOrder(membership.id, membership.amount)
+        : online ? await createInvoice(membership.id, membership.amount) : null;
       const [payment] = await tx
         .insert(payments)
         .values({
@@ -114,9 +195,11 @@ export class MembershipsService {
           method: input.method,
           amount: membership.amount,
           currency: membership.currency,
-          status: 'succeeded',
-          provider: 'simulation',
-          paidAt: now,
+          status: invoice ? 'pending' : 'succeeded',
+          provider,
+          checkoutUrl: invoice?.checkoutLink,
+          providerReference: invoice?.id,
+          paidAt: invoice ? null : now,
         })
         .returning();
 
@@ -128,19 +211,27 @@ export class MembershipsService {
       }, tx);
       await this.auditLogsService.record({
         actorUserId: input.lawyerUserId,
-        action: 'payment.simulated_succeeded',
+        action: invoice ? 'payment.pending' : 'payment.simulated_succeeded',
         entityType: 'payment',
         entityId: payment.id,
         metadata: { method: payment.method },
       }, tx);
 
+      if (invoice) return { membership, url: invoice.checkoutLink };
       return { membership, payment, email: lawyer.email };
     });
 
-    const { membership, payment, email } = result;
+    if (result.url) return result;
+    return this.notify(result.membership, result.payment!, result.email!);
+  }
+
+  private async notify(membership: typeof memberships.$inferSelect, payment: typeof payments.$inferSelect, email: string) {
     const details = {
       email,
-      reference: payment.id,
+      reference: payment.providerReference ?? payment.id,
+      paymentNotice: payment.provider === 'paypal-sandbox' ? 'PayPal Sandbox (test)'
+        : payment.provider === 'paypal' ? 'Paiement PayPal'
+        : payment.provider === 'coinpayments' ? 'Paiement confirmé par CoinPayments' : 'Paiement simulé',
       amount: new Intl.NumberFormat('fr-FR', { style: 'currency', currency: payment.currency }).format(Number(payment.amount)),
       method: paymentMethodLabels[payment.method],
       endsAt: new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' }).format(membership.endsAt!),
@@ -153,10 +244,9 @@ export class MembershipsService {
     return { membership, payment, proformaSent, confirmationSent, adminNotified };
   }
 
-  async recordPaymentStatus(
+  private async recordPaymentStatus(
     paymentId: string,
-    status: PaymentStatus,
-    providerReference?: string,
+    action: PaymentStatus | 'verify-paypal' | 'cancel-paypal',
   ) {
     const updatedPayment = await this.db.transaction(async (tx) => {
       const [payment] = await tx
@@ -169,6 +259,11 @@ export class MembershipsService {
         throw new NotFoundException('Payment not found.');
       }
 
+      if (payment.status !== 'pending') return null;
+      // Serialize approval, capture and cancellation across server instances.
+      const status = action === 'verify-paypal' || action === 'cancel-paypal'
+        ? await checkPayPalOrder(payment, action === 'cancel-paypal') : action;
+      if (status === 'pending') return null;
       if (!paymentTransitions[payment.status].includes(status)) {
         throw new ConflictException(
           `Payment cannot transition from ${payment.status} to ${status}.`,
@@ -180,7 +275,7 @@ export class MembershipsService {
         .update(payments)
         .set({
           status,
-          providerReference: providerReference ?? payment.providerReference,
+
           paidAt:
             status === 'succeeded' ? (payment.paidAt ?? now) : payment.paidAt,
           updatedAt: now,
@@ -188,7 +283,7 @@ export class MembershipsService {
         .where(eq(payments.id, paymentId))
         .returning();
 
-      if (payment.status !== 'succeeded' && status === 'succeeded') {
+      if (status === 'succeeded') {
         const endsAt = new Date(now);
         endsAt.setFullYear(endsAt.getFullYear() + 1);
         await tx
@@ -205,21 +300,18 @@ export class MembershipsService {
               eq(memberships.status, 'pending_payment'),
             ),
           );
-      } else if (payment.status === 'succeeded' && status === 'refunded') {
-        await tx
-          .update(memberships)
-          .set({ status: 'cancelled', updatedAt: now })
-          .where(eq(memberships.id, payment.membershipId));
+      } else if (status === 'cancelled') {
+        await tx.update(memberships).set({ status: 'cancelled', updatedAt: now })
+          .where(and(eq(memberships.id, payment.membershipId), eq(memberships.status, 'pending_payment')));
       }
 
+      await this.auditLogsService.record({
+        actorUserId: null,
+        action: `payment.${status}`,
+        entityType: 'payment',
+        entityId: paymentId,
+      }, tx);
       return updatedPayment;
-    });
-
-    await this.auditLogsService.record({
-      actorUserId: null,
-      action: `payment.${status}`,
-      entityType: 'payment',
-      entityId: paymentId,
     });
 
     return updatedPayment;

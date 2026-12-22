@@ -4,6 +4,9 @@ import type { ReviewStatus } from "./activity.service";
 import { Profile } from "../models/profile.model";
 
 export interface Membership {
+  id?: string;
+  method?: string;
+  provider?: string;
   status: "pending_payment" | "active" | "expired" | "cancelled";
   startsAt: string | null;
   endsAt: string | null;

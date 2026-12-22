@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   Param,
@@ -127,8 +128,17 @@ export class MembershipsController {
     });
   }
 
+  @Post('paypal/:membershipId/cancel')
+  cancelPayPal(@CurrentUser() user: AuthenticatedUser, @Param('membershipId', ParseUUIDPipe) id: string) {
+    return this.membershipsService.cancelPayPal(user.id, id);
+  }
+
   @Post('checkout')
   async startCheckout(@CurrentUser() user: AuthenticatedUser) {
+    const current = await this.membershipsService.findLatestForLawyer(user.id);
+    if (current?.status === 'pending_payment' || current?.status === 'active') {
+      throw new ConflictException('Cotisation déjà active ou paiement en attente.');
+    }
     
     const secretKey = process.env.SECRET_KEY;
     const priceId = process.env.STRIPE_PRICE_ID;
